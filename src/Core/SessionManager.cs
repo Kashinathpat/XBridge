@@ -21,6 +21,7 @@ internal sealed class SessionManager
     private readonly Dictionary<string, DateTime> _cooldownUntil = new();
     private readonly Dictionary<string, int> _missingPasses = new();
     private readonly HashSet<string> _warnedTransient = new();
+    private readonly HashSet<string> _failedOnce = new();
     private readonly HashSet<string> _warnedRawInput = new();
     private readonly Dictionary<(ushort vid, ushort pid), InputMapper> _mappers = new();
     private DateTime _lastCloakReassert = DateTime.MinValue;
@@ -142,6 +143,7 @@ internal sealed class SessionManager
 
         foreach (var (k, until) in _cooldownUntil.ToArray())
             if (until <= now || !presentByKey.ContainsKey(k)) _cooldownUntil.Remove(k);
+        _failedOnce.RemoveWhere(k => !presentByKey.ContainsKey(k));
 
         if (DateTime.UtcNow - _lastGcLog > TimeSpan.FromMinutes(30))
         {
@@ -223,6 +225,7 @@ internal sealed class SessionManager
                 session.Start();
                 _sessions[key] = session;
                 _warnedTransient.Remove(key);
+                _failedOnce.Remove(key);
                 if (session.RawInputVisible && _warnedRawInput.Add(key))
                     Notify?.Invoke("Reconnect controller once",
                         $"\"{unit.ProductName.Trim()}\" was connected before XBridge hid it, so browsers can still see it. " +
@@ -243,7 +246,8 @@ internal sealed class SessionManager
                 else
                 {
                     _cooldownUntil[key] = DateTime.UtcNow.AddSeconds(_cfg.FaultCooldownSeconds);
-                    Notify?.Invoke("Controller not started", firstLine);
+                    // The first failure is often a one-off (e.g. ViGEmBus still settling at startup): only tell the user if the retry fails too.
+                    if (!_failedOnce.Add(key)) Notify?.Invoke("Controller not started", firstLine);
                 }
 
                 if (IsViGEmBusGone(ex))
@@ -321,6 +325,7 @@ internal sealed class SessionManager
         _sessions.Remove(key);
         _missingPasses.Remove(key);
         _warnedTransient.Remove(key);
+        _failedOnce.Remove(key);
         try { session.Dispose(); }
         catch (Exception ex) { Log.Error($"Reconcile: dispose of {Short(session.InstanceGuid)} threw", ex); }
     }
