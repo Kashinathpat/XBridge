@@ -1,7 +1,7 @@
 # XBridge
 
 A Windows system-tray app (.NET 8) that turns up to **four** gamepads into virtual
-**Xbox 360** controllers, and hides the physical pads from every other app via
+**Xbox 360** (or **DualShock 4**) controllers, and hides the physical pads from every other app via
 **HidHide** so games see only the Xbox pad. Which controllers it bridges is set by
 a VID/PID list in `config.json`. Enabled by default: the wired DragonRise pad (USB
 VID 0079 / PID 0006, sold as Speedlink Strike) and a phone acting as a Bluetooth
@@ -15,6 +15,8 @@ It has no window — it lives in the notification area. The tray icon shows stat
 - Reads each connected pad in the `config.json` `Devices` list straight from its
   own HID reports and exposes one virtual Xbox 360 controller for it (ViGEmBus).
   Each report is forwarded the moment it arrives — no polling, near-zero CPU.
+- The tray menu's **Controller type** switches all pads between Xbox 360 and
+  PlayStation (DualShock 4) immediately; the choice is saved to `config.json`.
 - Each pad layout is mapped via its own `mapping-<vid>-<pid>.json`, filled in once
   with `--calibrate`.
 - Rumble: the DragonRise pad gets it via a raw-HID output report. A pad with no
@@ -51,7 +53,7 @@ drivers already present.
 ## Use
 
 Start it from the Start menu (or it starts itself at next sign-in). The tray menu
-has: open the config / log folder, exit.
+has: controller type (Xbox 360 / PlayStation), open the config / log folder, exit.
 
 Command-line options (framework-dependent build — `XBridge.exe <flag>`):
 
@@ -71,6 +73,7 @@ quit XBridge from the tray icon and start it again. The keys most worth knowing:
 | `Devices` | DragonRise `0079/0006`, BluetoothPad `038F/1200` | which controllers to bridge, by USB VID/PID (4 hex digits). Add an entry per new pad. |
 | `LeftStickDeadzone` / `RightStickDeadzone` | 0.12 | radial dead zone, fraction of full range |
 | `TriggerDeadzone` | 0.06 | analog-trigger dead zone |
+| `ControllerType` | `Xbox360` | virtual pad games see: `Xbox360` or `DualShock4` (also set from the tray menu) |
 | `RequireCloak` | true | don't expose a virtual pad unless the physical one was hidden |
 | `RumbleRepeat` | 3 | times the DragonRise rumble packet is re-sent per change (it needs a few to latch) |
 | `RumbleWeak0x0AQuirk` | true | send `0x0B` when the weak value would be `0x0A` (DragonRise quirk) |

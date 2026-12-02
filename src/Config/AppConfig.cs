@@ -24,6 +24,8 @@ internal sealed class DeviceId
         ushort.TryParse((s ?? "").Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value);
 }
 
+internal enum VirtualPadType { Xbox360, DualShock4 }
+
 // Runtime knobs, persisted to %LocalAppData%\XBridge\config.json (user edits survive).
 internal sealed class AppConfig
 {
@@ -51,6 +53,9 @@ internal sealed class AppConfig
     // re-assert the HidHide block for running sessions this often, seconds (0 = off); guards against HidHide state drift
     public int CloakReassertSeconds { get; set; } = 120;
 
+    // virtual pad games see: Xbox360 or DualShock4 (switched from the tray menu)
+    public string ControllerType { get; set; } = nameof(VirtualPadType.Xbox360);
+
     // don't expose a virtual pad unless the physical one was cloaked
     public bool RequireCloak { get; set; } = true;
 
@@ -66,6 +71,8 @@ internal sealed class AppConfig
     public int LogMaxFiles { get; set; } = 5;
 
     [JsonIgnore] public int EffectiveMaxControllers => 4;   // ViGEm bus hard limit
+    [JsonIgnore] public VirtualPadType PadType => Enum.Parse<VirtualPadType>(ControllerType, true);
+    [JsonIgnore] public bool SaveBlocked { get; private set; }
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -102,19 +109,27 @@ internal sealed class AppConfig
         {
             // Leave the file as-is so one typo doesn't wipe the user's settings.
             Log.Error($"Config load failed - running on defaults; {ConfigPath} left unchanged so it can be fixed", ex);
-            return new AppConfig();
+            return new AppConfig { SaveBlocked = true };
         }
     }
 
-    public void Save()
+    public bool Save()
     {
+        if (SaveBlocked)
+        {
+            Log.Warn("Config not saved: config.json could not be read at startup and is left untouched");
+            return false;
+        }
+
         try
         {
             AtomicFile.WriteAllText(ConfigPath, JsonSerializer.Serialize(this, JsonOpts));
+            return true;
         }
         catch (Exception ex)
         {
             Log.Error("Config save failed", ex);
+            return false;
         }
     }
 
@@ -139,6 +154,13 @@ internal sealed class AppConfig
         RumbleKeepAliveMs = Math.Clamp(RumbleKeepAliveMs, 100, 10000);
         LogMaxBytes = Math.Max(64 * 1024, LogMaxBytes);
         LogMaxFiles = Math.Clamp(LogMaxFiles, 1, 50);
+        if (!Enum.TryParse<VirtualPadType>(ControllerType, true, out var padType) || !Enum.IsDefined(padType))
+        {
+            Log.Warn($"Config: invalid ControllerType '{ControllerType}' (expected Xbox360 or DualShock4) - using Xbox360");
+            padType = VirtualPadType.Xbox360;
+        }
+        ControllerType = padType.ToString();
+
         if (Enum.TryParse<LogLevel>(LogLevel, true, out var lvl))
             Log.MinimumLevel = lvl;
         else

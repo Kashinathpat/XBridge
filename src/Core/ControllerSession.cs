@@ -2,6 +2,7 @@ using HidSharp;
 using Microsoft.Win32.SafeHandles;
 using Nefarius.ViGEm.Client;
 using Nefarius.ViGEm.Client.Targets;
+using Nefarius.ViGEm.Client.Targets.DualShock4;
 using Nefarius.ViGEm.Client.Targets.Xbox360;
 using XBridge.Config;
 using XBridge.Diagnostics;
@@ -46,7 +47,9 @@ internal sealed class ControllerSession : IDisposable
     private HidStream? _hidReader;
     private HidInputParser? _parser;
     private byte[] _rxInput = Array.Empty<byte>();
-    private IXbox360Controller? _pad;
+    private IVirtualGamepad? _pad;
+    private IXbox360Controller? _x360;
+    private IDualShock4Controller? _ds4;
     private bool _cloaked;
 
     private Thread? _thread;
@@ -298,24 +301,45 @@ internal sealed class ControllerSession : IDisposable
 
     private void VirtualPadStep()
     {
+        bool ds4 = _cfg.PadType == VirtualPadType.DualShock4;
+        string kind = ds4 ? "DualShock 4" : "Xbox 360";
         try
         {
-            _pad = _client.CreateXbox360Controller();
-            _pad.AutoSubmitReport = false;
-            _pad.Connect();
-            _pad.FeedbackReceived += OnFeedbackReceived;
-            Log.Info($"[{ShortId}] virtual Xbox 360 pad connected");
+            if (ds4)
+            {
+                var pad = _client.CreateDualShock4Controller();
+                _pad = _ds4 = pad;
+                pad.AutoSubmitReport = false;
+                pad.Connect();
+#pragma warning disable CS0618 // the only DualShock 4 rumble callback ViGEm.Client offers without raw report parsing
+                pad.FeedbackReceived += OnDualShock4Feedback;
+#pragma warning restore CS0618
+            }
+            else
+            {
+                var pad = _client.CreateXbox360Controller();
+                _pad = _x360 = pad;
+                pad.AutoSubmitReport = false;
+                pad.Connect();
+                pad.FeedbackReceived += OnFeedbackReceived;
+            }
+            Log.Info($"[{ShortId}] virtual {kind} pad connected");
         }
         catch (Exception ex)
         {
-            throw new SessionStartException("Failed to create/connect the virtual Xbox 360 pad: " + ex.Message, ex);
+            throw new SessionStartException($"Failed to create/connect the virtual {kind} pad: " + ex.Message, ex);
         }
     }
 
-    private void OnFeedbackReceived(object? sender, Xbox360FeedbackReceivedEventArgs e)
+    // LargeMotor = low-freq (strong), SmallMotor = high-freq (weak)
+    private void OnFeedbackReceived(object? sender, Xbox360FeedbackReceivedEventArgs e) =>
+        StageRumble(e.LargeMotor, e.SmallMotor);
+
+    private void OnDualShock4Feedback(object? sender, DualShock4FeedbackReceivedEventArgs e) =>
+        StageRumble(e.LargeMotor, e.SmallMotor);
+
+    private void StageRumble(byte strong, byte weak)
     {
-        byte strong = e.LargeMotor;   // Xbox: LargeMotor = low-freq, SmallMotor = high-freq
-        byte weak = e.SmallMotor;
         if (_cfg.RumbleWeak0x0AQuirk && weak == 0x0A) weak = 0x0B;   // DragonRise quirk
 
         int packed = (strong << 8) | weak;
@@ -385,7 +409,55 @@ internal sealed class ControllerSession : IDisposable
 
     private void PushToPad()
     {
-        var p = _pad!;
+        if (_ds4 is { } ds4) PushDualShock4(ds4);
+        else PushXbox360(_x360!);
+    }
+
+    private void PushDualShock4(IDualShock4Controller p)
+    {
+        p.SetButtonState(DualShock4Button.Cross, _xb.A);
+        p.SetButtonState(DualShock4Button.Circle, _xb.B);
+        p.SetButtonState(DualShock4Button.Square, _xb.X);
+        p.SetButtonState(DualShock4Button.Triangle, _xb.Y);
+        p.SetButtonState(DualShock4Button.ShoulderLeft, _xb.LB);
+        p.SetButtonState(DualShock4Button.ShoulderRight, _xb.RB);
+        p.SetButtonState(DualShock4Button.Share, _xb.Back);
+        p.SetButtonState(DualShock4Button.Options, _xb.Start);
+        p.SetButtonState(DualShock4Button.ThumbLeft, _xb.LS);
+        p.SetButtonState(DualShock4Button.ThumbRight, _xb.RS);
+        p.SetButtonState(DualShock4Button.TriggerLeft, _xb.LT > 0);
+        p.SetButtonState(DualShock4Button.TriggerRight, _xb.RT > 0);
+        p.SetSpecialButtonsFull(_xb.Guide ? (byte)DualShock4SpecialButton.Ps.Value : (byte)0);
+        p.SetDPadDirection(Ds4DPad(_xb.DUp, _xb.DDown, _xb.DLeft, _xb.DRight));
+        p.SetAxisValue(DualShock4Axis.LeftThumbX, Ds4StickX(_xb.LX));
+        p.SetAxisValue(DualShock4Axis.LeftThumbY, Ds4StickY(_xb.LY));
+        p.SetAxisValue(DualShock4Axis.RightThumbX, Ds4StickX(_xb.RX));
+        p.SetAxisValue(DualShock4Axis.RightThumbY, Ds4StickY(_xb.RY));
+        p.SetSliderValue(DualShock4Slider.LeftTrigger, _xb.LT);
+        p.SetSliderValue(DualShock4Slider.RightTrigger, _xb.RT);
+    }
+
+    private static byte Ds4StickX(short v) => (byte)((v + 32768) >> 8);
+
+    // DualShock 4 Y is 0 at the top, Xbox Y is positive upwards.
+    private static byte Ds4StickY(short v) => (byte)Math.Min(255, (32768 - v) >> 8);
+
+    private static DualShock4DPadDirection Ds4DPad(bool up, bool down, bool left, bool right) =>
+        (up, down, left, right) switch
+        {
+            (true, false, true, false) => DualShock4DPadDirection.Northwest,
+            (true, false, false, true) => DualShock4DPadDirection.Northeast,
+            (false, true, true, false) => DualShock4DPadDirection.Southwest,
+            (false, true, false, true) => DualShock4DPadDirection.Southeast,
+            (true, false, false, false) => DualShock4DPadDirection.North,
+            (false, true, false, false) => DualShock4DPadDirection.South,
+            (false, false, true, false) => DualShock4DPadDirection.West,
+            (false, false, false, true) => DualShock4DPadDirection.East,
+            _ => DualShock4DPadDirection.None,
+        };
+
+    private void PushXbox360(IXbox360Controller p)
+    {
         p.SetButtonState(Xbox360Button.A, _xb.A);
         p.SetButtonState(Xbox360Button.B, _xb.B);
         p.SetButtonState(Xbox360Button.X, _xb.X);
@@ -455,7 +527,13 @@ internal sealed class ControllerSession : IDisposable
     // Every step guarded so nothing is skipped on the unhappy paths.
     private void DisposeInternal(bool threadExited = true)
     {
-        Safe("pad unsubscribe", () => { if (_pad is not null) _pad.FeedbackReceived -= OnFeedbackReceived; });
+        Safe("pad unsubscribe", () =>
+        {
+            if (_x360 is not null) _x360.FeedbackReceived -= OnFeedbackReceived;
+#pragma warning disable CS0618
+            if (_ds4 is not null) _ds4.FeedbackReceived -= OnDualShock4Feedback;
+#pragma warning restore CS0618
+        });
         if (!threadExited) return;
 
         Safe("rumble stop", () => { if (_rumble is { IsInvalid: false }) SendPayload(0xF3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00); });

@@ -12,7 +12,10 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly MessageWindow _msg;
     private readonly NotifyIcon _tray;
     private readonly ToolStripMenuItem _statusItem;
+    private readonly ToolStripMenuItem _xboxItem;
+    private readonly ToolStripMenuItem _psItem;
 
+    private readonly AppConfig _cfg;
     private readonly HidHideManager _hidHide;
     private readonly SessionManager _manager;
 
@@ -21,16 +24,24 @@ internal sealed class TrayAppContext : ApplicationContext
 
     public TrayAppContext(AppConfig cfg, string ownExe)
     {
+        _cfg = cfg;
         _msg = new MessageWindow(OnDeviceChange);
         _ = _msg.Handle; // force handle creation on the UI thread (device-change messages + BeginInvoke)
 
         BuildIcons();
 
         _statusItem = new ToolStripMenuItem("Starting...") { Enabled = false };
+        _xboxItem = new ToolStripMenuItem("Xbox 360", null, (_, _) => SetPadType(VirtualPadType.Xbox360));
+        _psItem = new ToolStripMenuItem("PlayStation (DualShock 4)", null, (_, _) => SetPadType(VirtualPadType.DualShock4));
+        var typeMenu = new ToolStripMenuItem("Controller type");
+        typeMenu.DropDownItems.AddRange(new ToolStripItem[] { _xboxItem, _psItem });
+        ShowPadType(cfg.PadType);
+
         var menu = new ContextMenuStrip();
         menu.Items.Add(new ToolStripMenuItem("XBridge") { Enabled = false });
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(typeMenu);
         menu.Items.Add("Open config / logs folder", null, (_, _) => OpenFolder(AppConfig.ConfigDir));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitApp());
@@ -62,6 +73,23 @@ internal sealed class TrayAppContext : ApplicationContext
     }
 
     private void OnDeviceChange() => _manager?.RequestReconcile();
+
+    private void SetPadType(VirtualPadType type)
+    {
+        if (_cfg.PadType == type) return;
+        _cfg.ControllerType = type.ToString();
+        ShowPadType(type);
+        if (!_cfg.Save())
+            ShowBalloon("Choice not saved",
+                "config.json could not be read at startup, so it was left untouched. The choice lasts until XBridge exits.");
+        _manager.RestartSessions();
+    }
+
+    private void ShowPadType(VirtualPadType type)
+    {
+        _xboxItem.Checked = type == VirtualPadType.Xbox360;
+        _psItem.Checked = type == VirtualPadType.DualShock4;
+    }
 
     private void OnManagerStateChanged(ManagerState st)
     {

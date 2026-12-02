@@ -295,6 +295,21 @@ internal sealed class SessionManager
         catch (ObjectDisposedException) { }
     }
 
+    public void RestartSessions()
+    {
+        if (_disposed) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            lock (_lock)
+            {
+                if (_disposed) return;
+                foreach (var (key, session) in _sessions.ToArray()) RemoveSession(key, session);
+                _cooldownUntil.Clear();
+            }
+            SafeReconcile("restart");
+        });
+    }
+
     private void OnSessionFaulted(ControllerSession s)
     {
         Log.Warn($"SessionManager: {Short(s.InstanceGuid)} signalled a fault ({s.FaultReason}) - scheduling reconcile");
