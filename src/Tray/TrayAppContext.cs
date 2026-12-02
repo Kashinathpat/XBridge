@@ -16,6 +16,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private readonly ToolStripMenuItem _psItem;
 
     private readonly AppConfig _cfg;
+    private readonly string _ownExe;
     private readonly HidHideManager _hidHide;
     private readonly SessionManager _manager;
 
@@ -25,6 +26,7 @@ internal sealed class TrayAppContext : ApplicationContext
     public TrayAppContext(AppConfig cfg, string ownExe)
     {
         _cfg = cfg;
+        _ownExe = ownExe;
         _msg = new MessageWindow(OnDeviceChange);
         _ = _msg.Handle; // force handle creation on the UI thread (device-change messages + BeginInvoke)
 
@@ -222,6 +224,13 @@ internal sealed class TrayAppContext : ApplicationContext
 
         try { _manager.DisposeAll(); }
         catch (Exception ex) { Log.Error("cleanup: SessionManager.DisposeAll", ex); }
+
+        try
+        {
+            if (!_hidHide.GlobalUncloak(_ownExe, keepAppRegistered: true))
+                Log.Warn("cleanup: devices may still be hidden: " + _hidHide.LastError);
+        }
+        catch (Exception ex) { Log.Error("cleanup: un-hide devices", ex); }
 
         try
         {

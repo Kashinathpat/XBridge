@@ -175,9 +175,8 @@ internal sealed class HidHideManager
         }
     }
 
-    // Blocks are deliberately never removed while the app runs or exits: the kernel decides at
-    // device arrival whether RawInput apps (browsers) can see a device, and only an already-
-    // blocked device is excluded. Only --cloak-off / the uninstaller clear them.
+    // Blocks are never removed while the app runs (a device is only hidden from RawInput apps if
+    // blocked at arrival); they are cleared on exit, --cloak-off and uninstall.
     public bool HideDevice(string instanceId) => Mutate("hide " + Short(instanceId), s =>
     {
         if (!s.BlockedInstanceIds.Contains(instanceId, StringComparer.OrdinalIgnoreCase))
@@ -206,9 +205,9 @@ internal sealed class HidHideManager
             s.AddApplicationPath(exePath, false);
     });
 
-    // --cloak-off / uninstall: unblock every device this app hid, unregister this exe, and drop global
-    // hiding only if nobody else is blocking anything. False means devices may still be hidden.
-    public bool GlobalUncloak(string exePath)
+    // Unblock every device this app hid and drop global hiding only if nobody else is blocking anything.
+    // The exe is un-registered too unless keepAppRegistered. False means devices may still be hidden.
+    public bool GlobalUncloak(string exePath, bool keepAppRegistered = false)
     {
         var owned = LoadOwned();
         if (owned is null) return false;   // can't tell which blocks are ours - don't claim success
@@ -220,7 +219,7 @@ internal sealed class HidHideManager
             if (s.BlockedInstanceIds.Count == 0 && s.IsActive)
                 s.IsActive = false;
 
-            if (s.ApplicationPaths.Contains(exePath, StringComparer.OrdinalIgnoreCase))
+            if (!keepAppRegistered && s.ApplicationPaths.Contains(exePath, StringComparer.OrdinalIgnoreCase))
                 s.RemoveApplicationPath(exePath);
         });
         if (ok)

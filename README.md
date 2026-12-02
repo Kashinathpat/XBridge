@@ -22,11 +22,13 @@ It has no window — it lives in the notification area. The tray icon shows stat
 - Rumble: the DragonRise pad gets it via a raw-HID output report. A pad with no
   output report (like the BluetoothPad) runs input-only.
 - Hides each physical pad from other applications (HidHide), so a game binds to
-  the Xbox pad only and never sees a double input. The hide is permanent (it stays
-  when XBridge exits) because Windows decides at connect time whether RawInput
-  apps such as browsers can see a device — a pad that was connected before it was
-  hidden stays visible to them until it is reconnected once; XBridge tells you when
-  that is the case. Use `--hidhide-cleanup` to un-hide everything.
+  the Xbox pad only and never sees a double input. Pads are un-hidden when you
+  exit XBridge and hidden again when it starts. Windows decides at connect time
+  whether RawInput apps such as browsers can see a device, so a pad that was
+  already connected when XBridge started stays visible to them until it is
+  reconnected once; XBridge tells you when that is the case. If XBridge was killed
+  or crashed, pads stay hidden until it starts again; `--hidhide-cleanup` un-hides
+  everything.
 - Handles hot-plug: connect / disconnect / replug / a different USB port / sleep
   and resume, without disturbing the pads that stay connected.
 - Runs as a standard user — no elevation, no UAC prompt. Only the installer needs
@@ -88,8 +90,8 @@ each control, and put the printed indices into that file (axis convention `0=X
 `logs\app.log` is a rolling, size-capped log — session lifecycle, driver
 preflight, HidHide calls, warnings and errors.
 
-`hidden-devices.txt` lists every pad XBridge has hidden, so `--hidhide-cleanup` (and
-the uninstaller) can un-hide them even after a pad is removed from `Devices`.
+`hidden-devices.txt` lists every pad XBridge has hidden, so un-hiding on exit,
+`--hidhide-cleanup` and the uninstaller can find them even after a pad is removed from `Devices`.
 
 ## Build
 
